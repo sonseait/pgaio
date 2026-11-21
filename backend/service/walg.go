@@ -35,9 +35,9 @@ type WalG struct {
 // setPgEnv sets PostgreSQL connection env vars on a command.
 func setPgEnv(cmd *exec.Cmd) {
 	cmd.Env = append(os.Environ(),
-		"PGUSER="+getEnvOrDefault("POSTGRESQL_USERNAME", "postgres"),
-		"PGPASSWORD="+getEnvOrDefault("POSTGRESQL_PASSWORD", ""),
-		"PGDATABASE="+getEnvOrDefault("POSTGRESQL_DATABASE", "postgres"),
+		"PGUSER="+getEnvOrDefault("POSTGRES_USER", getEnvOrDefault("POSTGRESQL_USERNAME", "postgres")),
+		"PGPASSWORD="+getEnvOrDefault("POSTGRES_PASSWORD", getEnvOrDefault("POSTGRESQL_PASSWORD", "")),
+		"PGDATABASE="+getEnvOrDefault("POSTGRES_DB", getEnvOrDefault("POSTGRESQL_DATABASE", "postgres")),
 		"PGHOST="+getEnvOrDefault("PGHOST", "/tmp"),
 	)
 }

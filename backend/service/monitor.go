@@ -446,7 +446,7 @@ func (m *Monitor) collectSystemStatsLocked() model.SystemStats {
 
 	// Disk
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs("/bitnami/postgresql/data", &stat); err == nil {
+	if err := syscall.Statfs(getEnvOrDefault("PGDATA", "/bitnami/postgresql/data"), &stat); err == nil {
 		s.DiskTotal = stat.Blocks * uint64(stat.Bsize)
 		s.DiskFree = stat.Bavail * uint64(stat.Bsize)
 		s.DiskUsed = s.DiskTotal - s.DiskFree

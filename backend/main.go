@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -25,20 +25,22 @@ func main() {
 
 	// PostgreSQL connection
 	dbURL := getEnv("DATABASE_URL", "")
-	if dbURL == "" {
-		// Build from individual vars (bitnami style)
-		host := getEnv("PGHOST", "/tmp")
-		port := getEnv("PGPORT", "5432")
-		user := getEnv("POSTGRESQL_USERNAME", "postgres")
-		pass := getEnv("POSTGRESQL_PASSWORD", "postgres")
-		dbname := getEnv("POSTGRESQL_DATABASE", "postgres")
-		dbURL = fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-			host, port, user, pass, dbname)
-	}
-
 	poolConfig, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
 		log.Fatalf("failed to parse database URL: %v", err)
+	}
+	if dbURL == "" {
+		port, err := strconv.ParseUint(getEnv("PGPORT", "5432"), 10, 16)
+		if err != nil || port == 0 {
+			log.Fatal("PGPORT must be an integer between 1 and 65535")
+		}
+		poolConfig.ConnConfig.Host = getEnv("PGHOST", "/tmp")
+		poolConfig.ConnConfig.Port = uint16(port)
+		poolConfig.ConnConfig.User = getEnv("POSTGRES_USER", getEnv("POSTGRESQL_USERNAME", "postgres"))
+		poolConfig.ConnConfig.Password = getEnv("POSTGRES_PASSWORD", getEnv("POSTGRESQL_PASSWORD", ""))
+		poolConfig.ConnConfig.Database = getEnv("POSTGRES_DB", getEnv("POSTGRESQL_DATABASE", getEnv("POSTGRES_USER", "postgres")))
+		poolConfig.ConnConfig.TLSConfig = nil
+		poolConfig.ConnConfig.Fallbacks = nil
 	}
 	poolConfig.MaxConns = 5
 	poolConfig.MinConns = 1
@@ -98,12 +100,12 @@ func main() {
 	var pgbouncer *service.PgBouncer
 	pgbAddr := getEnv("PGBOUNCER_ADMIN_ADDR", "127.0.0.1:6432")
 	pgbUser := getEnv("PGBOUNCER_ADMIN_USER", "pgbouncer")
-	pgbPass := getEnv("POSTGRESQL_PASSWORD", "postgres")
+	pgbPass := getEnv("POSTGRES_PASSWORD", getEnv("POSTGRESQL_PASSWORD", "postgres"))
 	pgbouncer = service.NewPgBouncer(pgbAddr, pgbUser, pgbPass)
 	log.Printf("✅ PgBouncer admin configured (%s)", pgbAddr)
 
 	// Log file path
-	logPath := getEnv("PG_LOG_PATH", "/opt/bitnami/postgresql/logs/postgresql.log")
+	logPath := getEnv("PG_LOG_PATH", "/var/log/postgresql/postgresql.log")
 	log.Printf("✅ Log file: %s", logPath)
 
 	// Dashboard password authentication

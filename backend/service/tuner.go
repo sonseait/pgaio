@@ -26,14 +26,14 @@ const (
 
 // SystemInfo holds detected hardware/OS information.
 type SystemInfo struct {
-	TotalRAM    uint64  `json:"totalRam"`
-	TotalRAMHR  string  `json:"totalRamHR"`
-	CPUCores    int     `json:"cpuCores"`
-	DiskType    string  `json:"diskType"` // "ssd" or "hdd"
-	DiskTotal   uint64  `json:"diskTotal"`
-	DiskTotalHR string  `json:"diskTotalHR"`
-	PGVersion   string  `json:"pgVersion"`
-	OSInfo      string  `json:"osInfo"`
+	TotalRAM    uint64 `json:"totalRam"`
+	TotalRAMHR  string `json:"totalRamHR"`
+	CPUCores    int    `json:"cpuCores"`
+	DiskType    string `json:"diskType"` // "ssd" or "hdd"
+	DiskTotal   uint64 `json:"diskTotal"`
+	DiskTotalHR string `json:"diskTotalHR"`
+	PGVersion   string `json:"pgVersion"`
+	OSInfo      string `json:"osInfo"`
 }
 
 // TuneRequest is the input for the tuning calculation.
@@ -63,7 +63,7 @@ type ConnectionCalcResult struct {
 
 // PGConnectionConfig is the PostgreSQL connection config recommendation.
 type PGConnectionConfig struct {
-	MaxConnections            int `json:"maxConnections"`
+	MaxConnections               int `json:"maxConnections"`
 	SuperuserReservedConnections int `json:"superuserReservedConnections"`
 }
 
@@ -118,7 +118,7 @@ func (t *Tuner) DetectSystem(ctx context.Context) SystemInfo {
 
 	// Disk total
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs("/bitnami/postgresql/data", &stat); err == nil {
+	if err := syscall.Statfs(getEnvOrDefault("PGDATA", "/bitnami/postgresql/data"), &stat); err == nil {
 		info.DiskTotal = stat.Blocks * uint64(stat.Bsize)
 	}
 	info.DiskTotalHR = formatBytes(info.DiskTotal)
@@ -430,7 +430,7 @@ func (t *Tuner) calculateConnections(sys SystemInfo, req TuneRequest) Connection
 
 	return ConnectionCalcResult{
 		PG: PGConnectionConfig{
-			MaxConnections:            pgMaxConn,
+			MaxConnections:               pgMaxConn,
 			SuperuserReservedConnections: superuserReserved,
 		},
 		PgBouncer: PgBouncerConnectionConfig{

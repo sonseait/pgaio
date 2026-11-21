@@ -5,7 +5,7 @@
 - Use the Go version declared in `backend/go.mod`; run Go commands from `backend/`.
 - Read `README.md` for configuration, runtime requirements, and backup API usage.
 - Run `make dev` with a reachable PostgreSQL instance configured through environment variables.
-- Run `make build`, `make test`, and `make vet` for backend changes.
+- Run `make build`, `make test`, and `make vet` for backend changes; run `bash tests/check_postgres_env.sh` for runtime environment changes.
 - Format changed Go files with `gofmt`; use the standard `testing` package and adjacent `*_test.go` files.
 - Start the local container stack with `docker compose up --build -d`.
 - Use `build/compose.yaml` for image builds and pushes; see `docs/container-build.md` for commands and environment setup. Keep Makefile targets limited to Go tooling.
@@ -32,7 +32,9 @@
 ## Shell, containers, and maintenance
 
 - Preserve Bash entrypoint behavior, quote variable expansions, check failing commands, and retain graceful process shutdown.
-- Keep Docker changes compatible with the bundled PostgreSQL runtime and the current linux/amd64 WAL-G binary.
+- Keep the official PostgreSQL 18.7 Debian runtime and linux/amd64 WAL-G binary; install extensions using `pg_config` paths.
+- Keep `PGDATA` consistent across all operations; preserve the dashboard state path and official credential names with legacy aliases.
+- For runtime migration changes, run `tests/integration/runtime_migration.py --legacy-image "$LEGACY_IMAGE" --image <local-image>`; see `docs/postgresql-migration.md`. Use isolated volumes and unchanged legacy images.
 - Keep functions cohesive and names self-explanatory; avoid duplication, unused code, and unnecessary abstractions or dependencies.
 - Comment only non-obvious constraints or decisions; preserve legal notices and tooling directives.
 - Document changed configuration, APIs, and operational workflows in English under `docs/`, linking from the README when useful.

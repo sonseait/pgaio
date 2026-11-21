@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"sync"
 	"time"
 
@@ -223,11 +222,9 @@ func (pm *PoolManager) resolveProfileConfig(profileName string) (*pgxpool.Config
 	}
 
 	connStr := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
+		"host=%s port=%d dbname=%s sslmode=%s",
 		profile.Host,
 		profile.Port,
-		getConnEnv("POSTGRESQL_USERNAME", "postgres"),
-		getConnEnv("POSTGRESQL_PASSWORD", ""),
 		profile.Database,
 		profile.SSLMode,
 	)
@@ -235,6 +232,8 @@ func (pm *PoolManager) resolveProfileConfig(profileName string) (*pgxpool.Config
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse connection profile %s: %w", profileName, err)
 	}
+	config.ConnConfig.User = pm.baseConfig.ConnConfig.User
+	config.ConnConfig.Password = pm.baseConfig.ConnConfig.Password
 	return config, nil
 }
 
@@ -268,11 +267,4 @@ func (pm *PoolManager) poolKey(profileName, dbName string) string {
 		dbName = "(default)"
 	}
 	return profileName + "|" + dbName
-}
-
-func getConnEnv(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

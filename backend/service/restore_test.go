@@ -173,3 +173,47 @@ func TestInstallRestorePreservesStagingOnDataVolume(t *testing.T) {
 		t.Fatalf("staging was removed or not emptied: %v, %v", entries, err)
 	}
 }
+
+func TestPrepareLegacyRestoreConfigPersistsAcrossRecreation(t *testing.T) {
+	runtimeConfig := t.TempDir()
+	t.Setenv("PGAIO_RUNTIME_CONFIG", runtimeConfig)
+	for _, name := range []string{"postgresql.conf", "pg_hba.conf", "pg_ident.conf", "conf.d/custom.conf"} {
+		path := filepath.Join(runtimeConfig, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := t.TempDir()
+	if err := os.Symlink("/opt/bitnami/postgresql/conf/postgresql.conf", filepath.Join(stage, "postgresql.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "postgresql.auto.conf"), []byte("log_directory = '/opt/bitnami/postgresql/logs'"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareRestoreConfig(stage); err != nil {
+		t.Fatal(err)
+	}
+	auto, err := os.ReadFile(filepath.Join(stage, "postgresql.auto.conf"))
+	if err != nil || strings.Contains(string(auto), "/opt/bitnami") {
+		t.Fatalf("legacy auto config: %s, %v", auto, err)
+	}
+	for _, name := range []string{"postgresql.conf", "pg_hba.conf", "pg_ident.conf", "conf.d/custom.conf"} {
+		data, err := os.ReadFile(filepath.Join(stage, "pgaio-config", name))
+		if err != nil || string(data) != name {
+			t.Fatalf("%s: %q, %v", name, data, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stage, "pgaio-config", "postgresql.conf"), []byte("preserved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareRestoreConfig(stage); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(stage, "pgaio-config", "postgresql.conf"))
+	if err != nil || string(data) != "preserved" {
+		t.Fatalf("marked backup changed: %q, %v", data, err)
+	}
+}

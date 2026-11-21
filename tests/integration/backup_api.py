@@ -25,7 +25,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class Suite:
-    def __init__(self, image, output):
+    def __init__(self, image, output, pgdata="/bitnami/postgresql/data"):
+        self.pgdata = pgdata
         self.image = image
         self.output = output
         self.prefix = "pgaio-backup-test-" + secrets.token_hex(4)
@@ -131,10 +132,10 @@ class Suite:
         # Mount PGDATA separately from its parent to catch cross-filesystem
         # staging/rename errors. Initialize ownership for the rootless server.
         self.docker("run", "--rm", "--platform", "linux/amd64", "--user", "0",
-                    "--entrypoint", "/bin/bash", "-v", self.volume + ":/bitnami/postgresql/data",
-                    self.image, "-c", "chown 1001:0 /bitnami/postgresql/data; chmod 700 /bitnami/postgresql/data")
+                    "--entrypoint", "/bin/bash", "-v", self.volume + ":" + self.pgdata,
+                    self.image, "-c", 'chown postgres:postgres "$1"; chmod 700 "$1"', "_", self.pgdata)
         environment = {
-            "ALLOW_EMPTY_PASSWORD": "yes", "POSTGRESQL_PASSWORD": "postgres",
+            "PGDATA": self.pgdata, "POSTGRES_PASSWORD": "fixture space'\\password",
             "PGAIO_PASSWORD": self.password, "WALG_S3_PREFIX": "s3://api-test/wal-g",
             "AWS_ACCESS_KEY_ID": "minioadmin", "AWS_SECRET_ACCESS_KEY": "minioadmin",
             "AWS_ENDPOINT": "http://" + self.silo + ":9000", "AWS_S3_FORCE_PATH_STYLE": "true",
@@ -142,7 +143,7 @@ class Suite:
         }
         args = ["run", "-d", "--platform", "linux/amd64", "--name", self.db,
                 "--network", self.prefix, "-p", "127.0.0.1::8080",
-                "-v", self.volume + ":/bitnami/postgresql/data"]
+                "-v", self.volume + ":" + self.pgdata]
         for key, value in environment.items():
             args += ["-e", key + "=" + value]
         for name, destination in [("pgaio", "/usr/local/bin/pgaio"),
@@ -169,6 +170,20 @@ class Suite:
         raise TimeoutError("PGAIO did not become ready")
 
     def test(self):
+        assert self.sql("SHOW data_directory")[0]["data_directory"] == self.pgdata
+        assert self.data("/api/tuner/system")["diskTotal"] > 0
+        assert self.data("/api/dashboard/stats")["system"]["diskTotal"] > 0
+        started = self.sql("SELECT pg_postmaster_start_time() AS started")
+        self.data("/api/config/restart", {})
+        for _ in range(120):
+            try:
+                if self.sql("SELECT pg_postmaster_start_time() AS started") != started:
+                    break
+            except AssertionError:
+                pass
+            time.sleep(0.25)
+        else:
+            raise TimeoutError("PostgreSQL API restart did not complete")
         for path in ["/api/backups", "/api/backups/trigger", "/api/backups/restore", "/api/backups/verify"]:
             assert self.api(path, None if path == "/api/backups" else {}, False)[0] == 401
         for body in [{"kind": "invalid"}]:
@@ -264,10 +279,11 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="PGAIO runtime image with PostgreSQL and WAL-G")
+    parser.add_argument("--pgdata", default="/bitnami/postgresql/data", help="Cluster path to test")
     parser.add_argument("--output", type=Path, default=Path(tempfile.mkdtemp(prefix="pgaio-backup-results-")))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    suite = Suite(args.image, args.output.resolve())
+    suite = Suite(args.image, args.output.resolve(), args.pgdata)
     print("Test artifacts:", suite.output, flush=True)
     with tempfile.TemporaryDirectory(prefix="pgaio-backup-runtime-") as work:
         try:

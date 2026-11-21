@@ -93,7 +93,7 @@ func (h *ConfigHandler) SetConfig(w http.ResponseWriter, r *http.Request) {
 func (h *ConfigHandler) RestartPostgreSQL(w http.ResponseWriter, r *http.Request) {
 	// Start restart in background so response can be sent first
 	go func() {
-		cmd := exec.Command("pg_ctl", "restart", "-D", "/bitnami/postgresql/data", "-m", "fast", "-w")
+		cmd := exec.Command("pg_ctl", "restart", "-D", getHandlerEnv("PGDATA", "/bitnami/postgresql/data"), "-m", "fast", "-w")
 		cmd.Env = append(os.Environ(), "PGUSER=postgres")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			log.Printf("[restart] pg_ctl error: %v\nOutput: %s", err, out)

@@ -167,7 +167,7 @@ func (cs *ConfigStore) save() error {
 func defaultConnections() ConnectionSettings {
 	host := getConfigEnv("PGHOST", "/tmp")
 	port := getConfigEnvInt("PGPORT", 5432)
-	db := getConfigEnv("POSTGRESQL_DATABASE", "postgres")
+	db := getConfigEnv("POSTGRES_DB", getConfigEnv("POSTGRESQL_DATABASE", "postgres"))
 	pgbHost, pgbPort := splitHostPort(getConfigEnv("PGBOUNCER_ADMIN_ADDR", "127.0.0.1:6432"), "127.0.0.1", 6432)
 
 	return ConnectionSettings{

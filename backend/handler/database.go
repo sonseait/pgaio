@@ -30,7 +30,7 @@ func NewDatabaseHandler(pool *pgxpool.Pool, jobs *service.JobStore) *DatabaseHan
 func (h *DatabaseHandler) ExportDatabase(w http.ResponseWriter, r *http.Request) {
 	dbName := r.URL.Query().Get("database")
 	if dbName == "" {
-		dbName = getHandlerEnv("POSTGRESQL_DATABASE", "postgres")
+		dbName = getHandlerEnv("POSTGRES_DB", getHandlerEnv("POSTGRESQL_DATABASE", "postgres"))
 	}
 	format := r.URL.Query().Get("format") // "sql" or "custom"
 	if format == "" {
@@ -43,11 +43,11 @@ func (h *DatabaseHandler) ExportDatabase(w http.ResponseWriter, r *http.Request)
 
 	switch format {
 	case "sql":
-		args = []string{"-h", "/tmp", "-U", getHandlerEnv("POSTGRESQL_USERNAME", "postgres"), "-d", dbName}
+		args = []string{"-h", "/tmp", "-U", getHandlerEnv("POSTGRES_USER", getHandlerEnv("POSTGRESQL_USERNAME", "postgres")), "-d", dbName}
 		ext = ".sql"
 		contentType = "application/sql"
 	default:
-		args = []string{"-h", "/tmp", "-U", getHandlerEnv("POSTGRESQL_USERNAME", "postgres"), "-d", dbName, "-Fc"}
+		args = []string{"-h", "/tmp", "-U", getHandlerEnv("POSTGRES_USER", getHandlerEnv("POSTGRESQL_USERNAME", "postgres")), "-d", dbName, "-Fc"}
 		ext = ".dump"
 		contentType = "application/octet-stream"
 	}
@@ -74,7 +74,7 @@ func (h *DatabaseHandler) ExportDatabase(w http.ResponseWriter, r *http.Request)
 		defer tmpFile.Close()
 
 		cmd := exec.Command("pg_dump", args...)
-		cmd.Env = append(os.Environ(), "PGPASSWORD="+getHandlerEnv("POSTGRESQL_PASSWORD", ""))
+		cmd.Env = append(os.Environ(), "PGPASSWORD="+getHandlerEnv("POSTGRES_PASSWORD", getHandlerEnv("POSTGRESQL_PASSWORD", "")))
 		cmd.Stdout = tmpFile
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
@@ -127,7 +127,7 @@ func (h *DatabaseHandler) ImportDatabase(w http.ResponseWriter, r *http.Request)
 
 	dbName := r.FormValue("database")
 	if dbName == "" {
-		dbName = getHandlerEnv("POSTGRESQL_DATABASE", "postgres")
+		dbName = getHandlerEnv("POSTGRES_DB", getHandlerEnv("POSTGRESQL_DATABASE", "postgres"))
 	}
 
 	// Import options
@@ -155,7 +155,7 @@ func (h *DatabaseHandler) ImportDatabase(w http.ResponseWriter, r *http.Request)
 
 	// Determine restore method based on file extension
 	ext := strings.ToLower(filepath.Ext(header.Filename))
-	pgUser := getHandlerEnv("POSTGRESQL_USERNAME", "postgres")
+	pgUser := getHandlerEnv("POSTGRES_USER", getHandlerEnv("POSTGRESQL_USERNAME", "postgres"))
 
 	// Build options description for logging
 	var opts []string
@@ -188,7 +188,7 @@ func (h *DatabaseHandler) ImportDatabase(w http.ResponseWriter, r *http.Request)
 		h.jobs.Update(job.ID, "restoring database dump", "")
 		log.Printf("[database] import started [%s]: %s (%s) into %s", optsStr, header.Filename, ext, dbName)
 
-		env := append(os.Environ(), "PGPASSWORD="+getHandlerEnv("POSTGRESQL_PASSWORD", ""))
+		env := append(os.Environ(), "PGPASSWORD="+getHandlerEnv("POSTGRES_PASSWORD", getHandlerEnv("POSTGRESQL_PASSWORD", "")))
 
 		isCustom := ext == ".dump" || ext == ".backup"
 

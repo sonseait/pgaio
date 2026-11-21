@@ -102,6 +102,9 @@ func (w *WalG) restore(jobID, name string, target time.Time) error {
 	if out, err := fetch.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch backup: %w: %s", err, out)
 	}
+	if err := prepareRestoreConfig(stage); err != nil {
+		return err
+	}
 	if err := configureRecovery(stage, target); err != nil {
 		return err
 	}
@@ -145,6 +148,45 @@ func (w *WalG) restore(jobID, name string, target time.Time) error {
 		return fmt.Errorf("complete recovery: %w\n%s", err, restoreLogs(logPath))
 	}
 	return nil
+}
+
+// Legacy backups omit the external Bitnami configuration. Save the current
+// runtime config with the fetched cluster so container recreation also works.
+func prepareRestoreConfig(stage string) error {
+	runtimeConfig := os.Getenv("PGAIO_RUNTIME_CONFIG")
+	if runtimeConfig == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(stage, ".pgaio-official-runtime")); os.IsNotExist(err) {
+		configDir := filepath.Join(stage, "pgaio-config")
+		if err := os.RemoveAll(configDir); err != nil {
+			return err
+		}
+		if err := os.CopyFS(configDir, os.DirFS(runtimeConfig)); err != nil {
+			return err
+		}
+	}
+	autoConfig := filepath.Join(stage, "postgresql.auto.conf")
+	data, err := os.ReadFile(autoConfig)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	config := strings.NewReplacer(
+		"/opt/bitnami/postgresql/conf", runtimeConfig,
+		"/opt/bitnami/postgresql/logs", "/var/log/postgresql",
+		"/opt/bitnami/postgresql/tmp", "/tmp",
+		"/opt/bitnami/postgresql/lib", "$libdir",
+		"/opt/bitnami/postgresql/bin", "/usr/lib/postgresql/18/bin",
+		"/opt/bitnami/postgresql/share", "/usr/share/postgresql/18",
+		"/bitnami/postgresql/data", getEnvOrDefault("PGDATA", "/bitnami/postgresql/data"),
+	).Replace(string(data))
+	if strings.Contains(config, "/opt/bitnami") {
+		return fmt.Errorf("backup contains an unmapped Bitnami configuration path")
+	}
+	if err := os.WriteFile(autoConfig, []byte(config), 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stage, ".pgaio-official-runtime"), nil, 0600)
 }
 
 func installRestore(dataDir, stage string) error {
@@ -228,9 +270,9 @@ func localPostgres(ctx context.Context) (*pgx.Conn, error) {
 		return nil, err
 	}
 	cfg.Port = uint16(port)
-	cfg.User = getEnvOrDefault("POSTGRESQL_USERNAME", "postgres")
-	cfg.Password = getEnvOrDefault("POSTGRESQL_PASSWORD", "")
-	cfg.Database = getEnvOrDefault("POSTGRESQL_DATABASE", "postgres")
+	cfg.User = getEnvOrDefault("POSTGRES_USER", getEnvOrDefault("POSTGRESQL_USERNAME", "postgres"))
+	cfg.Password = getEnvOrDefault("POSTGRES_PASSWORD", getEnvOrDefault("POSTGRESQL_PASSWORD", ""))
+	cfg.Database = getEnvOrDefault("POSTGRES_DB", getEnvOrDefault("POSTGRESQL_DATABASE", "postgres"))
 	cfg.ConnectTimeout = 2 * time.Second
 	return pgx.ConnectConfig(ctx, cfg)
 }

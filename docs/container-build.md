@@ -2,6 +2,8 @@
 
 Use Docker Engine with Compose v2 or newer and BuildKit. Run these commands from the repository root. The build uses the existing root Dockerfile and repository context. Only `linux/amd64` is supported by the bundled WAL-G binary.
 
+The runtime uses digest-pinned official PostgreSQL 18.7 Bookworm. Existing Bitnami volumes need the [explicit migration procedure](postgresql-migration.md). For local migration validation, build with `docker build --platform linux/amd64 -t pgaio:18.7-migration-test .`; publishing is a separate operation.
+
 Copy the example configuration:
 
 ```bash

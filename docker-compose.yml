@@ -13,7 +13,9 @@ services:
       - "5432:5432" # PostgreSQL
     environment:
       # PostgreSQL
-      - ALLOW_EMPTY_PASSWORD=yes
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      - POSTGRES_DB=postgres
       # WAL-G + S3
       - WALG_S3_PREFIX=s3://pgaio-backups/wal-g
       - AWS_ACCESS_KEY_ID=minioadmin
@@ -23,6 +25,8 @@ services:
       - AWS_REGION=us-east-1
       # Backup encryption (optional — generate with: openssl rand -hex 32)
       - WALG_LIBSODIUM_KEY=d82943af045a1205cbba1f2fed4530d3036b4cde48d863be01baf1e57037e59c
+    volumes:
+      - pgaio-data:/bitnami/postgresql
     depends_on:
       silo-init:
         condition: service_completed_successfully
@@ -53,3 +57,6 @@ services:
     image: redis:latest
     ports:
       - "6379:6379" # Redis API
+
+volumes:
+  pgaio-data:

@@ -148,7 +148,6 @@ func (h *RepackHandler) Run(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cmd := exec.Command("pg_repack", args...)
-	cmd.Env = append(cmd.Environ(), "LD_LIBRARY_PATH=/opt/bitnami/postgresql/lib")
 	job := h.jobs.Start("repack", tableName, req.Database, "pg_repack queued", map[string]string{
 		"schema": req.Schema,
 		"table":  req.Table,

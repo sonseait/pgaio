@@ -62,6 +62,8 @@ The development Compose stack also starts Silo for local S3-compatible backup te
 Start the development environment:
 
 ```bash
+cp .env.example .env
+# Set POSTGRES_PASSWORD in .env.
 docker compose up --build -d
 ```
 
@@ -76,7 +78,7 @@ Local service endpoints:
 | Service | Address | Development credentials |
 | --- | --- | --- |
 | PGAIO dashboard | `http://localhost:8080` | Password printed in `docker compose logs pgaio` on first start |
-| PostgreSQL | `localhost:5432` | user `postgres`, password `postgres` |
+| PostgreSQL | `localhost:5432` | user `postgres`, password from `POSTGRES_PASSWORD` |
 | MinIO API | `http://localhost:9000` | `minioadmin` / `minioadmin` |
 | MinIO Console | `http://localhost:9001` | `minioadmin` / `minioadmin` |
 | Redis | `localhost:6379` | no password |
@@ -116,8 +118,11 @@ Useful application variables:
 | `PGAIO_PORT` | `8080` | Port for the web UI and API |
 | `DATABASE_URL` | - | PostgreSQL connection string for the Go backend |
 | `PGHOST` / `PGPORT` | `/tmp` / `5432` | PostgreSQL host and port when `DATABASE_URL` is not set |
-| `POSTGRESQL_USERNAME` / `POSTGRESQL_PASSWORD` | `postgres` / `postgres` | Primary PostgreSQL and PgBouncer admin credentials |
-| `POSTGRESQL_DATABASE` | `postgres` | Default database |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / required on initialization | Primary PostgreSQL and PgBouncer admin credentials |
+| `POSTGRES_DB` | official user, or `postgres` for a legacy username-only configuration | Initial/default database |
+| `POSTGRESQL_USERNAME` / `POSTGRESQL_PASSWORD` / `POSTGRESQL_DATABASE` | fallback aliases | Used when corresponding official names are unset |
+| `PGDATA` | `/bitnami/postgresql/data` | Cluster directory for startup and all admin operations |
+| `PG_LOG_PATH` | `/var/log/postgresql/postgresql.log` | PostgreSQL file log path |
 | `PGBOUNCER_ADMIN_ADDR` | `127.0.0.1:6432` | PgBouncer admin endpoint |
 | `PGAIO_PASSWORD` | - | Dashboard password; when omitted, a secure password is generated and persisted on first start |
 
@@ -142,7 +147,7 @@ Restore stages the backup in a temporary subdirectory of the data volume before 
 
 The backend requires Go 1.26 or newer. The frontend is embedded in the Go binary, so no Node.js build step is needed.
 
-The Dockerfile uses the Dockerfile 1.19 frontend for `COPY --exclude` and BuildKit bind mounts. It splits the pinned PostgreSQL filesystem into smaller runtime layers and mounts bundled dependency archives during installation so the archives are not retained in the image. When changing the PostgreSQL base digest, keep the runtime environment and volume declarations in `runtime-base` aligned with the new base image.
+The Dockerfile uses the digest-pinned official PostgreSQL 18.7 Bookworm runtime on `linux/amd64` and BuildKit bind mounts for bundled dependency archives. Services run as `postgres`. Existing Bitnami volumes require an explicit migration before startup; see the [migration and rollback guide](docs/postgresql-migration.md) and [validation report](docs/postgresql-migration-validation.md).
 
 ```bash
 make build       # Build the Go backend to bin/pgaio
