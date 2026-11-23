@@ -140,7 +140,7 @@ Restore stages the backup in a temporary subdirectory of the data volume before 
 
 ## Development
 
-The backend requires Go 1.26 or newer. The frontend is embedded in the Go binary, so no Node.js build step is needed.
+The backend requires Go 1.27 or newer. The frontend is embedded in the Go binary, so no Node.js build step is needed.
 
 The Dockerfile uses the Dockerfile 1.19 frontend for `COPY --exclude` and BuildKit bind mounts. It splits the pinned PostgreSQL filesystem into smaller runtime layers and mounts bundled dependency archives during installation so the archives are not retained in the image. When changing the PostgreSQL base digest, keep the runtime environment and volume declarations in `runtime-base` aligned with the new base image.
 

@@ -4,7 +4,7 @@
 # PGAIO — All-in-One PostgreSQL
 # ============================
 # Stage 1: Build Go backend
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache git
 
@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ============================
 # Stage 3: Re-layer the flattened PostgreSQL base without changing its files
 # Pinned multi-architecture digest; do not replace with a mutable tag.
-FROM bitnami/postgresql@sha256:7b9c5292a8e8b38e7172705cc6e49e34b9a8d9c297c4c7ae04130a3e6a28f3b0 AS postgresql-base
+FROM bitnami/postgresql@sha256:f6165e04250e7db79db6f7edaf894710573d12bd2310cac85b1c8109f79e0fdb AS postgresql-base
 
 FROM scratch AS runtime-base
 
@@ -50,7 +50,7 @@ ENV PATH="/opt/bitnami/common/bin:/opt/bitnami/postgresql/bin:/usr/local/sbin:/u
     OS_ARCH="${TARGETARCH}" \
     OS_FLAVOUR="photon-5" \
     OS_NAME="linux" \
-    APP_VERSION="18.6.0" \
+    APP_VERSION="18.7.0" \
     BITNAMI_APP_NAME="postgresql" \
     IMAGE_REVISION="5" \
     LANG="en_US.UTF-8" \
@@ -61,8 +61,8 @@ ENV PATH="/opt/bitnami/common/bin:/opt/bitnami/postgresql/bin:/usr/local/sbin:/u
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 WORKDIR /
 VOLUME ["/bitnami/postgresql", "/docker-entrypoint-initdb.d", "/docker-entrypoint-preinitdb.d"]
-LABEL org.opencontainers.image.base.name="docker.io/bitnami/postgresql@sha256:7b9c5292a8e8b38e7172705cc6e49e34b9a8d9c297c4c7ae04130a3e6a28f3b0" \
-      org.opencontainers.image.version="18.6.0"
+LABEL org.opencontainers.image.base.name="docker.io/bitnami/postgresql@sha256:f6165e04250e7db79db6f7edaf894710573d12bd2310cac85b1c8109f79e0fdb" \
+      org.opencontainers.image.version="18.7.0"
 
 # ============================
 # Stage 4: Final image
