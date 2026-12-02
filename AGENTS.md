@@ -32,7 +32,7 @@
 ## Shell, containers, and maintenance
 
 - Preserve Bash entrypoint behavior, quote variable expansions, check failing commands, and retain graceful process shutdown.
-- Keep Docker changes compatible with the bundled PostgreSQL runtime and the current linux/amd64 WAL-G binary.
+- Keep Docker changes compatible with the bundled PostgreSQL runtime and test native binaries on `linux/amd64` and `linux/arm64`.
 - Keep functions cohesive and names self-explanatory; avoid duplication, unused code, and unnecessary abstractions or dependencies.
 - Comment only non-obvious constraints or decisions; preserve legal notices and tooling directives.
 - Document changed configuration, APIs, and operational workflows in English under `docs/`, linking from the README when useful.

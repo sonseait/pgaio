@@ -25,8 +25,9 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class Suite:
-    def __init__(self, image, output):
+    def __init__(self, image, platform, output):
         self.image = image
+        self.platform = platform
         self.output = output
         self.prefix = "pgaio-backup-test-" + secrets.token_hex(4)
         self.db = self.prefix + "-db"
@@ -90,7 +91,8 @@ class Suite:
 
     def snapshot(self, where=""):
         return self.sql("SELECT count(*) AS count, "
-                        "md5(string_agg(id::text || ':' || value, ',' ORDER BY id)) AS checksum "
+                        "encode(sha256(convert_to(string_agg(id::text || ':' || value, ',' ORDER BY id), "
+                        "'UTF8')), 'hex') AS checksum "
                         "FROM public.backup_api_probe " + where)
 
     def archive(self):
@@ -109,7 +111,7 @@ class Suite:
         raise TimeoutError("WAL was not archived")
 
     def start(self, work):
-        env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
+        env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=self.platform.split("/")[1])
         self.command("go", "build", "-o", str(work / "pgaio"), ".", cwd=REPO / "backend", env=env)
         for source in [REPO / "docker-entrypoint.sh", REPO / "postgresql/docker-entrypoint-pg.sh"]:
             shutil.copyfile(source, work / source.name)
@@ -130,7 +132,7 @@ class Suite:
         self.docker("exec", self.silo, "mcli", "mb", "test/api-test")
         # Mount PGDATA separately from its parent to catch cross-filesystem
         # staging/rename errors. Initialize ownership for the rootless server.
-        self.docker("run", "--rm", "--platform", "linux/amd64", "--user", "0",
+        self.docker("run", "--rm", "--platform", self.platform, "--user", "0",
                     "--entrypoint", "/bin/bash", "-v", self.volume + ":/bitnami/postgresql/data",
                     self.image, "-c", "chown 1001:0 /bitnami/postgresql/data; chmod 700 /bitnami/postgresql/data")
         environment = {
@@ -140,7 +142,7 @@ class Suite:
             "AWS_ENDPOINT": "http://" + self.silo + ":9000", "AWS_S3_FORCE_PATH_STYLE": "true",
             "AWS_REGION": "us-east-1", "WALG_LIBSODIUM_KEY": secrets.token_hex(32),
         }
-        args = ["run", "-d", "--platform", "linux/amd64", "--name", self.db,
+        args = ["run", "-d", "--platform", self.platform, "--name", self.db,
                 "--network", self.prefix, "-p", "127.0.0.1::8080",
                 "-v", self.volume + ":/bitnami/postgresql/data"]
         for key, value in environment.items():
@@ -169,6 +171,10 @@ class Suite:
         raise TimeoutError("PGAIO did not become ready")
 
     def test(self):
+        self.docker("exec", self.db, "pg_repack", "--version")
+        assert self.sql("SELECT extname FROM pg_extension "
+                        "WHERE extname IN ('pg_idkit', 'pg_repack') ORDER BY extname") == [
+                            {"extname": "pg_idkit"}, {"extname": "pg_repack"}]
         for path in ["/api/backups", "/api/backups/trigger", "/api/backups/restore", "/api/backups/verify"]:
             assert self.api(path, None if path == "/api/backups" else {}, False)[0] == 401
         for body in [{"kind": "invalid"}]:
@@ -182,7 +188,7 @@ class Suite:
         self.sql("SELECT pg_reload_conf()")
         self.job("/api/backups/trigger", {}, "canceled")
         self.sql("CREATE TABLE public.backup_api_probe (id integer PRIMARY KEY, value text NOT NULL)")
-        self.sql("INSERT INTO public.backup_api_probe SELECT i, md5(i::text) FROM generate_series(1,1000) i")
+        self.sql("INSERT INTO public.backup_api_probe SELECT i, i::text FROM generate_series(1,1000) i")
         self.job("/api/backups/trigger", {"kind": "full"})
         full = self.data("/api/backups")["lastBackup"]
         assert "_D_" not in full
@@ -264,10 +270,11 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="PGAIO runtime image with PostgreSQL and WAL-G")
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), default="linux/amd64")
     parser.add_argument("--output", type=Path, default=Path(tempfile.mkdtemp(prefix="pgaio-backup-results-")))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    suite = Suite(args.image, args.output.resolve())
+    suite = Suite(args.image, args.platform, args.output.resolve())
     print("Test artifacts:", suite.output, flush=True)
     with tempfile.TemporaryDirectory(prefix="pgaio-backup-runtime-") as work:
         try:

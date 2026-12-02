@@ -4,14 +4,15 @@
 # PGAIO — All-in-One PostgreSQL
 # ============================
 # Stage 1: Build Go backend
-FROM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache git
 
 WORKDIR /build
 COPY backend/ .
+ARG TARGETARCH
 RUN go mod tidy && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o pgaio .
+    CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -ldflags="-s -w" -o pgaio .
 
 # ============================
 # Stage 2: Build PgBouncer
@@ -77,13 +78,13 @@ RUN echo "pgaio:x:1001:0:PGAIO User:/home/pgaio:/bin/bash" >> /etc/passwd && \
 # Photon 5's package mirror fails TLS negotiation under linux/amd64. curl and
 # OpenSSL are already in the Bitnami image; libevent comes from the Debian build stage.
 
-# Mount pre-downloaded archives so they are never stored in runtime layers.
-RUN --mount=type=bind,source=bin/wal-g-pg-24.04-amd64-v3.0.8.tar.gz,target=/tmp/walg.tar.gz \
+# ponytail: mount the pinned archives; automate refreshing them if dependency updates become frequent.
+RUN --mount=type=bind,source=bin/wal-g-pg-24.04-${TARGETARCH}-v3.0.8.tar.gz,target=/tmp/walg.tar.gz \
     tar -xzf /tmp/walg.tar.gz -C /usr/local/bin && \
-    mv /usr/local/bin/wal-g-pg-24.04-amd64 /usr/local/bin/wal-g
+    mv /usr/local/bin/wal-g-pg-24.04-* /usr/local/bin/wal-g
 
 # Install pg_idkit extension (pre-downloaded)
-RUN --mount=type=bind,source=bin/pg_idkit-0.4.0-pg18-gnu.tar.gz,target=/tmp/pg_idkit.tar.gz \
+RUN --mount=type=bind,source=bin/pg_idkit-0.4.0-pg18-gnu-${TARGETARCH}.tar.gz,target=/tmp/pg_idkit.tar.gz \
     tar -xf /tmp/pg_idkit.tar.gz -C /tmp && \
     mkdir -p /opt/bitnami/postgresql/lib /opt/bitnami/postgresql/share/extension && \
     cp /tmp/pg_idkit-0.4.0/lib/postgresql/pg_idkit.so /opt/bitnami/postgresql/lib/ && \
@@ -91,7 +92,7 @@ RUN --mount=type=bind,source=bin/pg_idkit-0.4.0-pg18-gnu.tar.gz,target=/tmp/pg_i
     rm -rf /tmp/pg_idkit-0.4.0
 
 # Install pg_repack extension + CLI (pre-built for PG18)
-RUN --mount=type=bind,source=bin/pg_repack-1.5.3-pg18-gnu.tar.gz,target=/tmp/pg_repack.tar.gz \
+RUN --mount=type=bind,source=bin/pg_repack-1.5.3-pg18-gnu-${TARGETARCH}.tar.gz,target=/tmp/pg_repack.tar.gz \
     tar -xf /tmp/pg_repack.tar.gz -C /tmp && \
     cp /tmp/lib/pg_repack.so /opt/bitnami/postgresql/lib/ && \
     cp /tmp/extension/pg_repack* /opt/bitnami/postgresql/share/extension/ && \

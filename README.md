@@ -157,8 +157,10 @@ To exercise backup and recovery against a fresh, isolated PostgreSQL/S3 stack:
 
 ```bash
 docker build --platform linux/amd64 -t pgaio:backup-api-test .
-python3 tests/integration/backup_api.py --image pgaio:backup-api-test
+python3 tests/integration/backup_api.py --image pgaio:backup-api-test --platform linux/amd64
 ```
+
+Use `linux/arm64` in both commands to test the ARM64 image.
 
 The integration test builds and mounts the current backend and entrypoint scripts, checks full/incremental backups, verifies restored row counts and checksums, tests PITR with an explicit timezone and a newer backup present, and checks failure reporting and retry. It removes its own containers, anonymous volumes, and network and prints the path to the API transcript and logs.
 

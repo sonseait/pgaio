@@ -3,11 +3,12 @@
 
 services:
   pgaio:
-    # WAL-G bundled in this image is built for linux/amd64.
-    platform: linux/amd64
     build:
       context: .
       dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+        - linux/arm64
     ports:
       - "8080:8080" # Web UI
       - "5432:5432" # PostgreSQL
