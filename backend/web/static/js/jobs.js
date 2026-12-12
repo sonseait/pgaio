@@ -15,6 +15,7 @@ const JobsPage = {
                     <select id="jobs-type" class="db-select">
                         <option value="">all types</option>
                         <option value="backup">backup</option>
+                        <option value="backup_verify">backup verify</option>
                         <option value="restore">restore</option>
                         <option value="export">export</option>
                         <option value="import">import</option>
@@ -71,7 +72,7 @@ const JobsPage = {
                             <th style="width:100px">database</th>
                             <th style="width:120px">started</th>
                             <th style="width:120px">finished</th>
-                            <th style="width:110px">artifact</th>
+                            <th style="width:110px">actions</th>
                             <th>details</th>
                         </tr></thead>
                         <tbody>
@@ -84,9 +85,9 @@ const JobsPage = {
                                     <td class="dim">${job.startedAt ? timeAgo(job.startedAt) : '-'}</td>
                                     <td class="dim">${job.finishedAt ? timeAgo(job.finishedAt) : '-'}</td>
                                     <td>
-                                        ${job.artifact ? `<button class="btn btn-sm" style="font-size:9px" onclick="JobUI.download('${job.id}')">download</button>` : '<span class="dim mono-xs">-</span>'}
+                                        ${job.artifact ? `<button class="btn btn-sm" style="font-size:9px" onclick="JobUI.download('${job.id}')">download</button>` : JobUI.cancelButton(job) || '<span class="dim mono-xs">-</span>'}
                                     </td>
-                                    <td title="${escHtml(job.details || job.message || '')}" style="white-space:pre-wrap">${escHtml(job.details || job.message || '-')}</td>
+                                    <td>${JobUI.logPreview(job) || escHtml(job.message || '-')}</td>
                                 </tr>
                             `).join('')}
                         </tbody>

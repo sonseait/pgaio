@@ -772,6 +772,26 @@ td:last-child {
   gap: 6px;
 }
 
+.job-log-dialog {
+  width: 760px;
+  padding: 0;
+  color: var(--text-1);
+}
+.job-log-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(2px);
+}
+.job-log-preview,
+.job-log-full {
+  margin: 4px 0;
+  overflow: auto;
+}
+.job-log-full {
+  max-height: 60vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Database selector */
 .db-select {
   background: var(--bg-0);

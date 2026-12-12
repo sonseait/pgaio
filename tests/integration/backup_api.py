@@ -179,9 +179,11 @@ class Suite:
             assert self.api(path, None if path == "/api/backups" else {}, False)[0] == 401
         for body in [{"kind": "invalid"}]:
             assert self.api("/api/backups/trigger", body)[0] == 400
-        cfg = self.data("/api/settings")
-        cfg["backup"]["enabled"] = False
-        self.data("/api/settings", cfg)
+        assert self.data("/api/settings")["backup"]["enabled"] is False
+        assert self.data("/api/backups/schedule")["enabled"] is False
+        cancel_url = "/api/jobs/unknown/cancel"
+        assert self.api(cancel_url, {}, False)[0] == 401
+        assert self.api(cancel_url, {})[0] == 404
         # Keep the unreachable-target test deterministic: no background
         # autovacuum transaction should commit after its target timestamp.
         self.sql("ALTER SYSTEM SET autovacuum = off")
@@ -203,10 +205,23 @@ class Suite:
         self.job("/api/backups/trigger", {"kind": "incremental"})
         delta2 = self.data("/api/backups")["lastBackup"]
         assert "_D_" in delta2 and delta2 != delta1
+        summary = self.data("/api/backups?summary=1")
+        assert summary["lastBackup"] == delta2 and "totalSize" not in summary, summary
+        assert {backup["backup_name"] for backup in summary["backups"] if backup.get("modified_time")} == {
+            full, delta1, delta2,
+        }, summary
+        details = {b["backup_name"]: b for b in self.data("/api/backups")["backups"]}
+        for name in (full, delta2):
+            size_url = f"/api/backups/{name}/size"
+            assert self.api(size_url, authenticated=False)[0] == 401
+            size = self.data(size_url)["compressed_size"]
+            assert size == details[name]["compressed_size"] and size > 0
+        assert self.api("/api/backups/invalid%2Fname/size")[0] == 400
         baseline = self.snapshot()
         assert baseline[0]["count"] == 992
         for name in [full, delta1, delta2]:
-            self.job("/api/backups/verify", {"backupName": name})
+            verified = self.job("/api/backups/verify", {"backupName": name})
+            assert self.api(f"/api/jobs/{verified['id']}/cancel", {})[0] == 409
         self.sql("INSERT INTO public.backup_api_probe VALUES (2000,'before-target')")
         timestamp = self.sql("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', "
                              "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS target")[0]["target"]

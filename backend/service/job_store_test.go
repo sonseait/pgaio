@@ -1,6 +1,11 @@
 package service
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
 
 func TestJobStoreLifecycle(t *testing.T) {
 	store := NewJobStore()
@@ -38,5 +43,54 @@ func TestJobStoreLifecycle(t *testing.T) {
 	list := store.List("", 10)
 	if len(list) != 1 {
 		t.Fatalf("expected one job, got %d", len(list))
+	}
+}
+
+func TestCancelRunningBackupVerification(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\ntouch \"$2/started\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "wal-g"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	jobs := NewJobStore()
+	restore := jobs.Start("restore", "base", "", "", nil)
+	if found, accepted := jobs.RequestCancel(restore.ID); !found || accepted {
+		t.Fatal("restore must not be cancelable")
+	}
+	result, err := NewWalG("", jobs, nil).VerifyBackup(t.Context(), "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { jobs.RequestCancel(result.JobID) })
+	wait := func(ready func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ready(); {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for verification: %+v", jobs.Get(result.JobID))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	wait(func() bool {
+		files, _ := filepath.Glob(filepath.Join(dir, "pgaio-verify-*", "restore", "started"))
+		return len(files) == 1
+	})
+	if !jobs.Get(result.JobID).Cancelable {
+		t.Fatal("running verification must be cancelable")
+	}
+	if found, accepted := jobs.RequestCancel(result.JobID); !found || !accepted {
+		t.Fatal("verification cancellation was not accepted")
+	}
+	wait(func() bool { return jobs.Get(result.JobID).Status != JobStatusRunning })
+	if job := jobs.Get(result.JobID); job.Status != JobStatusCanceled || job.Cancelable || job.Artifact != nil {
+		t.Fatalf("unexpected job after cancellation: %+v", job)
+	}
+	if paths, _ := filepath.Glob(filepath.Join(dir, "pgaio-verify-*")); len(paths) != 0 {
+		t.Fatalf("verification files were not removed: %v", paths)
+	}
+	if found, accepted := jobs.RequestCancel(result.JobID); !found || accepted {
+		t.Fatal("finished verification must not be cancelable")
 	}
 }

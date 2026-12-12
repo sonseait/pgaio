@@ -54,7 +54,8 @@ func (w *WalG) RestoreBackup(ctx context.Context, req model.RestoreRequest) (*mo
 			return nil, fmt.Errorf("targetTime must not be in the future")
 		}
 	}
-	backups, err := w.ListBackups(ctx)
+	// An exact snapshot name only needs an existence check. PITR needs finish times.
+	backups, err := w.ListBackups(ctx, !target.IsZero() || strings.EqualFold(req.BackupName, "LATEST"))
 	if err != nil {
 		return nil, err
 	}

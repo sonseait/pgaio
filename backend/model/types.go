@@ -128,6 +128,7 @@ type BGWriterStats struct {
 
 type Backup struct {
 	Name             string    `json:"backup_name"`
+	ModifiedTime     time.Time `json:"modified_time,omitzero"`
 	StartTime        time.Time `json:"start_time"`
 	FinishTime       time.Time `json:"finish_time"`
 	StartLSN         string    `json:"start_lsn"`
@@ -144,7 +145,7 @@ type Backup struct {
 type BackupListResponse struct {
 	Backups     []Backup `json:"backups"`
 	LastBackup  string   `json:"lastBackup"`
-	TotalSize   string   `json:"totalSize"`
+	TotalSize   string   `json:"totalSize,omitempty"`
 	BackupCount int      `json:"backupCount"`
 }
 

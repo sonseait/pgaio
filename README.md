@@ -125,6 +125,8 @@ PGAIO persists its dashboard settings and generated password under `/bitnami/pos
 
 ## Backup and recovery API
 
+See [Backup catalog and restore](docs/backup-catalog.md) for listing backups in large repositories.
+
 Log in with `POST /api/auth/login` and send the returned session ID in the `X-Session-ID` header for subsequent requests. Backup and restore requests return a `jobId`; poll `GET /api/jobs/{jobId}` for the final result.
 
 | Request | JSON body | Behavior |

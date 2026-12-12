@@ -13,7 +13,7 @@ async function api(path, options = {}) {
 }
 
 // Session-protected API call — uses stored session, prompts login if needed
-function apiProtected(path, options = {}) {
+function apiProtected(path, { quiet = false, ...options } = {}) {
     return new Promise((resolve, reject) => {
         const tryRequest = (sid) => {
             const headers = {
@@ -23,7 +23,7 @@ function apiProtected(path, options = {}) {
             };
             fetch(API_BASE + path, { ...options, headers })
                 .then(async res => {
-                    if (res.status === 401) {
+                    if (res.status === 401 && !quiet) {
                         // Session expired or missing — prompt login
                         sessionStorage.removeItem('pgaio_session');
                         showLoginModal((newSid) => tryRequest(newSid), reject);
@@ -32,7 +32,7 @@ function apiProtected(path, options = {}) {
                     if (!res.ok) {
                         const err = await res.json().catch(() => ({ error: res.statusText }));
                         const msg = err.error || res.statusText;
-                        showToast(msg, 'error');
+                        if (!quiet) showToast(msg, 'error');
                         throw new Error(msg);
                     }
                     return res.json();
@@ -44,6 +44,8 @@ function apiProtected(path, options = {}) {
         const sessionId = sessionStorage.getItem('pgaio_session');
         if (sessionId) {
             tryRequest(sessionId);
+        } else if (quiet) {
+            reject(new Error('authentication required'));
         } else {
             showLoginModal((sid) => tryRequest(sid), reject);
         }
@@ -262,7 +264,6 @@ function renderJobSummary(job, { showDownload = false } = {}) {
     if (!job) return '<span class="mono-xs dim">no recent job</span>';
     const statusCls = jobStatusClass(job.status);
     const finished = job.finishedAt ? ` · finished ${timeAgo(job.finishedAt)}` : '';
-    const detail = job.details ? `<div class="mono-xs dim" style="margin-top:4px;white-space:pre-wrap">${escHtml(job.details)}</div>` : '';
     const artifact = showDownload && job.status === 'succeeded' && job.artifact
         ? `<button class="btn btn-sm" onclick="JobUI.download('${job.id}')" style="font-size:9px;margin-left:8px">download</button>`
         : '';
@@ -273,14 +274,67 @@ function renderJobSummary(job, { showDownload = false } = {}) {
                     <span class="mono-xs ${statusCls}">${escHtml(job.type)} ${escHtml(job.status)}</span>
                     <span class="mono-xs dim">${escHtml(job.message || job.target || '')}${finished}</span>
                 </div>
-                ${artifact}
+                ${artifact || JobUI.cancelButton(job)}
             </div>
-            ${detail}
+            ${JobUI.logPreview(job)}
         </div>
     `;
 }
 
 const JobUI = {
+    logPreview(job) {
+        if (!job.details) return '';
+        const lines = job.details.trimEnd().split(/\r\n?|\n/);
+        const more = lines.length > 3
+            ? `<button type="button" class="btn btn-sm" data-job-id="${escHtml(job.id)}" onclick="JobUI.showLog(this.dataset.jobId)">show more</button>`
+            : '';
+        return `<pre class="job-log-preview mono-xs dim"><span>${escHtml(lines.slice(0, 3).join('\n'))}</span></pre>${more}`;
+    },
+
+    async showLog(jobId) {
+        let job;
+        try {
+            job = await this.get(jobId);
+        } catch (e) {
+            return; // The API helper already shows the error.
+        }
+        if (document.getElementById('job-log-dialog')) return;
+        const dialog = document.createElement('dialog');
+        dialog.id = 'job-log-dialog';
+        dialog.className = 'modal-dialog job-log-dialog';
+        dialog.setAttribute('aria-labelledby', 'job-log-title');
+        dialog.innerHTML = `
+            <div class="modal-header">
+                <span class="modal-title" id="job-log-title">job log</span>
+                <form method="dialog"><button class="modal-close" aria-label="Close job log" autofocus>&times;</button></form>
+            </div>
+            <div class="modal-body">
+                <pre class="job-log-full mono-xs" tabindex="0" aria-label="Full job log"></pre>
+            </div>
+        `;
+        dialog.querySelector('pre').textContent = job.details || 'No log available.';
+        dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+    },
+
+    cancelButton(job) {
+        return job.cancelable
+            ? `<button class="btn btn-sm btn-danger" data-job-id="${escHtml(job.id)}" onclick="JobUI.cancel(this)">cancel</button>`
+            : '';
+    },
+
+    async cancel(button) {
+        button.disabled = true;
+        try {
+            await apiProtected(`/jobs/${encodeURIComponent(button.dataset.jobId)}/cancel`, { method: 'POST' });
+            button.textContent = 'canceling...';
+        } catch (e) {
+            button.disabled = false;
+        }
+    },
+
     async get(jobId) {
         const res = await apiProtected(`/jobs/${encodeURIComponent(jobId)}`);
         return res.data;
@@ -586,6 +640,7 @@ function navigate() {
 
     // Cleanup previous page
     if (typeof LogStream !== 'undefined') LogStream.destroy();
+    if (typeof Backup !== 'undefined') Backup.stopLoadingCatalog();
 
     document.getElementById('page-title').textContent = page.title;
     document.getElementById('page-subtitle').textContent = page.sub;

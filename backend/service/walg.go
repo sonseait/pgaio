@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -80,9 +81,35 @@ type RawBackup struct {
 	UncompressedSize int64       `json:"uncompressed_size"`
 }
 
+// BackupSize reads only the named backup's stored metadata.
+func (w *WalG) BackupSize(ctx context.Context, name string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "wal-g", "st", "cat", "basebackups_005/"+name+"/metadata.json")
+	setPgEnv(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, err
+	}
+	var metadata struct {
+		CompressedSize *int64 `json:"compressed_size"`
+	}
+	if err := json.Unmarshal(out, &metadata); err != nil {
+		return 0, fmt.Errorf("parse backup metadata: %w", err)
+	}
+	if metadata.CompressedSize == nil || *metadata.CompressedSize < 0 {
+		return 0, errors.New("missing or invalid compressed size")
+	}
+	return *metadata.CompressedSize, nil
+}
+
 // ListBackups returns the list of wal-g backups.
-func (w *WalG) ListBackups(ctx context.Context) (*model.BackupListResponse, error) {
-	cmd := exec.CommandContext(ctx, "wal-g", "backup-list", "--json", "--detail")
+func (w *WalG) ListBackups(ctx context.Context, detail bool) (*model.BackupListResponse, error) {
+	args := []string{"backup-list", "--json"}
+	if detail {
+		args = append(args, "--detail")
+	}
+	cmd := exec.CommandContext(ctx, "wal-g", args...)
 	setPgEnv(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -93,23 +120,21 @@ func (w *WalG) ListBackups(ctx context.Context) (*model.BackupListResponse, erro
 	}
 
 	output := strings.TrimSpace(stdout.String())
-	if output == "" || output == "null" {
-		return &model.BackupListResponse{
-			Backups:     []model.Backup{},
-			BackupCount: 0,
-			TotalSize:   "0 B",
-		}, nil
-	}
-
 	var raw []RawBackup
-	if err := json.Unmarshal([]byte(output), &raw); err != nil {
-		return nil, fmt.Errorf("failed to parse backup list: %w (output: %s)", err, output)
+	if output != "" {
+		if err := json.Unmarshal([]byte(output), &raw); err != nil {
+			return nil, fmt.Errorf("failed to parse backup list: %w", err)
+		}
 	}
 
-	var backups []model.Backup
+	backups := make([]model.Backup, 0, len(raw))
 	var totalSize int64
 	for _, r := range raw {
 		startTime, _ := parseWalgTime(r.Time)
+		if !detail {
+			backups = append(backups, model.Backup{Name: r.BackupName, ModifiedTime: startTime, WalFileName: r.WalFileName})
+			continue
+		}
 		finishTime, _ := parseWalgTime(r.FinishTime)
 
 		backups = append(backups, model.Backup{
@@ -131,16 +156,16 @@ func (w *WalG) ListBackups(ctx context.Context) (*model.BackupListResponse, erro
 	resp := &model.BackupListResponse{
 		Backups:     backups,
 		BackupCount: len(backups),
-		TotalSize:   humanBytes(totalSize),
 	}
-	if name := latestByTime(backups); name != "" {
-		resp.LastBackup = name
+	if detail {
+		resp.TotalSize = humanBytes(totalSize)
 	}
+	resp.LastBackup = latestByTime(backups)
 	return resp, nil
 }
 
 // latestByTime returns the name of the most recent backup by finish time
-// (falling back to start time), independent of the order wal-g returns them in.
+// (falling back to start or object modification time).
 func latestByTime(backups []model.Backup) string {
 	var (
 		latestName string
@@ -151,6 +176,9 @@ func latestByTime(backups []model.Backup) string {
 		if candidate.IsZero() {
 			candidate = b.StartTime
 		}
+		if candidate.IsZero() {
+			candidate = b.ModifiedTime
+		}
 		if latestName == "" || candidate.After(latestTime) {
 			latestName = b.Name
 			latestTime = candidate
@@ -160,7 +188,7 @@ func latestByTime(backups []model.Backup) string {
 }
 
 func (w *WalG) LatestBackupTime(ctx context.Context) (time.Time, error) {
-	resp, err := w.ListBackups(ctx)
+	resp, err := w.ListBackups(ctx, true)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -178,7 +206,7 @@ func (w *WalG) LatestBackupTime(ctx context.Context) (time.Time, error) {
 }
 
 func (w *WalG) latestBackupName(ctx context.Context) (string, error) {
-	resp, err := w.ListBackups(ctx)
+	resp, err := w.ListBackups(ctx, true)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +261,7 @@ func (w *WalG) triggerBackup(_ context.Context, kind string) (*model.BackupTrigg
 		if kind == "full" {
 			args = append(args, "--full")
 		} else {
-			backups, err := w.ListBackups(context.Background())
+			backups, err := w.ListBackups(context.Background(), true)
 			if err != nil {
 				w.jobs.Fail(job.ID, "incremental backup could not inspect base backup", err.Error())
 				return
@@ -313,94 +341,77 @@ func (w *WalG) VerifyBackup(ctx context.Context, backupName string) (*model.Back
 		}
 	}
 
-	job := w.jobs.Start("backup_verify", name, "", "verification queued", map[string]string{
+	verifyCtx, cancel := context.WithCancel(context.Background())
+	job := w.jobs.start("backup_verify", name, "", "verification queued", map[string]string{
 		"backupName": name,
-	})
-
+	}, cancel)
 	go func() {
-		tmpDir, err := os.MkdirTemp("", "pgaio-verify-*")
+		defer cancel()
+		artifact, err := w.verifyBackup(verifyCtx, job.ID, name)
 		if err != nil {
 			w.jobs.Fail(job.ID, "verification failed", err.Error())
 			return
 		}
-		defer os.RemoveAll(tmpDir)
-
-		restoreDir := filepath.Join(tmpDir, "restore")
-		if err := os.MkdirAll(restoreDir, 0o755); err != nil {
-			w.jobs.Fail(job.ID, "verification failed", err.Error())
-			return
-		}
-
-		w.jobs.Update(job.ID, "fetching backup into scratch directory", "")
-		fetchCmd := exec.Command("wal-g", "backup-fetch", restoreDir, name)
-		setPgEnv(fetchCmd)
-		if out, err := fetchCmd.CombinedOutput(); err != nil {
-			w.jobs.Fail(job.ID, "verification failed while fetching backup", string(out))
-			return
-		}
-
-		pgVersionPath := filepath.Join(restoreDir, "PG_VERSION")
-		pgControlPath := filepath.Join(restoreDir, "global", "pg_control")
-		baseDir := filepath.Join(restoreDir, "base")
-		pgVersion, err := os.ReadFile(pgVersionPath)
-		if err != nil {
-			w.jobs.Fail(job.ID, "verification failed", "missing PG_VERSION in fetched backup")
-			return
-		}
-		controlInfo, err := os.Stat(pgControlPath)
-		if err != nil {
-			w.jobs.Fail(job.ID, "verification failed", "missing global/pg_control in fetched backup")
-			return
-		}
-		baseEntries, err := os.ReadDir(baseDir)
-		if err != nil {
-			w.jobs.Fail(job.ID, "verification failed", "missing base directory in fetched backup")
-			return
-		}
-
-		report := strings.Builder{}
-		report.WriteString("PGAIO backup verification report\n")
-		report.WriteString("================================\n")
-		report.WriteString(fmt.Sprintf("backup: %s\n", name))
-		report.WriteString(fmt.Sprintf("verified_at: %s\n", time.Now().Format(time.RFC3339)))
-		report.WriteString(fmt.Sprintf("pg_version: %s\n", strings.TrimSpace(string(pgVersion))))
-		report.WriteString(fmt.Sprintf("base_directories: %d\n", len(baseEntries)))
-		report.WriteString(fmt.Sprintf("pg_control_size_bytes: %d\n", controlInfo.Size()))
-
-		reportFile, err := os.CreateTemp("", fmt.Sprintf("pgaio-verify-%s-*.txt", sanitizeArtifactName(name)))
-		if err != nil {
-			w.jobs.Fail(job.ID, "verification failed", err.Error())
-			return
-		}
-		reportPath := reportFile.Name()
-		if _, err := reportFile.WriteString(report.String()); err != nil {
-			reportFile.Close()
-			w.jobs.Fail(job.ID, "verification failed", err.Error())
-			return
-		}
-		if err := reportFile.Close(); err != nil {
-			w.jobs.Fail(job.ID, "verification failed", err.Error())
-			return
-		}
-
-		info, err := os.Stat(reportPath)
-		if err != nil {
-			w.jobs.Fail(job.ID, "verification failed", err.Error())
-			return
-		}
-
-		w.jobs.CompleteWithArtifact(job.ID, "backup verification completed", &JobArtifact{
-			Path:        reportPath,
-			Name:        filepath.Base(reportPath),
-			ContentType: "text/plain; charset=utf-8",
-			SizeBytes:   info.Size(),
-		})
+		w.jobs.CompleteWithArtifact(job.ID, "backup verification completed", artifact)
 	}()
 
 	return &model.BackupTriggerResponse{
 		Message: "Backup verification started in background",
 		Status:  "running",
 		JobID:   job.ID,
+	}, nil
+}
+
+func (w *WalG) verifyBackup(ctx context.Context, jobID, name string) (*JobArtifact, error) {
+	// Remove fetched data before the caller publishes a terminal status.
+	tmpDir, err := os.MkdirTemp("", "pgaio-verify-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	restoreDir := filepath.Join(tmpDir, "restore")
+	if err := os.Mkdir(restoreDir, 0700); err != nil {
+		return nil, err
+	}
+	w.jobs.Update(jobID, "fetching backup into scratch directory", "")
+	fetch := exec.CommandContext(ctx, "wal-g", "backup-fetch", restoreDir, name)
+	setPgEnv(fetch)
+	if out, err := fetch.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("fetch backup: %w: %s", err, out)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	pgVersion, err := os.ReadFile(filepath.Join(restoreDir, "PG_VERSION"))
+	if err != nil {
+		return nil, fmt.Errorf("read PG_VERSION: %w", err)
+	}
+	controlInfo, err := os.Stat(filepath.Join(restoreDir, "global", "pg_control"))
+	if err != nil {
+		return nil, fmt.Errorf("stat global/pg_control: %w", err)
+	}
+	baseEntries, err := os.ReadDir(filepath.Join(restoreDir, "base"))
+	if err != nil {
+		return nil, fmt.Errorf("read base directory: %w", err)
+	}
+
+	report, err := os.CreateTemp("", fmt.Sprintf("pgaio-verify-%s-*.txt", sanitizeArtifactName(name)))
+	if err != nil {
+		return nil, err
+	}
+	n, writeErr := fmt.Fprintf(report, "PGAIO backup verification report\n================================\nbackup: %s\nverified_at: %s\npg_version: %s\nbase_directories: %d\npg_control_size_bytes: %d\n",
+		name, time.Now().Format(time.RFC3339), strings.TrimSpace(string(pgVersion)), len(baseEntries), controlInfo.Size())
+	if err := errors.Join(writeErr, report.Close()); err != nil {
+		_ = os.Remove(report.Name())
+		return nil, err
+	}
+	return &JobArtifact{
+		Path:        report.Name(),
+		Name:        filepath.Base(report.Name()),
+		ContentType: "text/plain; charset=utf-8",
+		SizeBytes:   int64(n),
 	}, nil
 }
 

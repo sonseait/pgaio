@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -19,20 +20,22 @@ const (
 )
 
 type Job struct {
-	ID          string            `json:"id"`
-	Type        string            `json:"type"`
-	Target      string            `json:"target"`
-	Database    string            `json:"database,omitempty"`
-	Status      JobStatus         `json:"status"`
-	Message     string            `json:"message,omitempty"`
-	Error       string            `json:"error,omitempty"`
-	Details     string            `json:"details,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	StartedAt   time.Time         `json:"startedAt"`
-	UpdatedAt   time.Time         `json:"updatedAt"`
-	FinishedAt  *time.Time        `json:"finishedAt,omitempty"`
-	Artifact    *JobArtifact      `json:"artifact,omitempty"`
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	Target     string            `json:"target"`
+	Database   string            `json:"database,omitempty"`
+	Status     JobStatus         `json:"status"`
+	Cancelable bool              `json:"cancelable,omitempty"`
+	Message    string            `json:"message,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Details    string            `json:"details,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	CreatedAt  time.Time         `json:"createdAt"`
+	StartedAt  time.Time         `json:"startedAt"`
+	UpdatedAt  time.Time         `json:"updatedAt"`
+	FinishedAt *time.Time        `json:"finishedAt,omitempty"`
+	Artifact   *JobArtifact      `json:"artifact,omitempty"`
+	cancel     context.CancelFunc
 }
 
 type JobArtifact struct {
@@ -64,18 +67,24 @@ func NewJobStore() *JobStore {
 }
 
 func (s *JobStore) Start(jobType, target, database, message string, metadata map[string]string) *Job {
+	return s.start(jobType, target, database, message, metadata, nil)
+}
+
+func (s *JobStore) start(jobType, target, database, message string, metadata map[string]string, cancel context.CancelFunc) *Job {
 	now := time.Now()
 	job := &Job{
-		ID:        fmt.Sprintf("job-%d-%06d", now.Unix(), s.seq.Add(1)),
-		Type:      jobType,
-		Target:    target,
-		Database:  database,
-		Status:    JobStatusRunning,
-		Message:   message,
-		Metadata:  cloneMetadata(metadata),
-		CreatedAt: now,
-		StartedAt: now,
-		UpdatedAt: now,
+		ID:         fmt.Sprintf("job-%d-%06d", now.Unix(), s.seq.Add(1)),
+		Type:       jobType,
+		Target:     target,
+		Database:   database,
+		Status:     JobStatusRunning,
+		Cancelable: cancel != nil,
+		Message:    message,
+		Metadata:   cloneMetadata(metadata),
+		CreatedAt:  now,
+		StartedAt:  now,
+		UpdatedAt:  now,
+		cancel:     cancel,
 	}
 
 	s.mu.Lock()
@@ -91,7 +100,7 @@ func (s *JobStore) Update(jobID, message, details string) {
 	defer s.mu.Unlock()
 
 	job, ok := s.jobs[jobID]
-	if !ok {
+	if !ok || job.Status != JobStatusRunning || (job.cancel != nil && !job.Cancelable) {
 		return
 	}
 	if message != "" {
@@ -119,6 +128,21 @@ func (s *JobStore) Cancel(jobID, message string) {
 	s.finish(jobID, JobStatusCanceled, message, "", nil)
 }
 
+// ponytail: only verification opts in until mutating jobs have safe cancellation points.
+func (s *JobStore) RequestCancel(jobID string) (found, accepted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, ok := s.jobs[jobID]
+	if !ok || job.cancel == nil {
+		return ok, false
+	}
+	job.cancel()
+	job.Cancelable = false
+	job.Message = "cancellation requested"
+	job.UpdatedAt = time.Now()
+	return true, true
+}
+
 func (s *JobStore) finish(jobID string, status JobStatus, message, details string, artifact *JobArtifact) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -127,6 +151,15 @@ func (s *JobStore) finish(jobID string, status JobStatus, message, details strin
 	if !ok {
 		return
 	}
+	if job.cancel != nil && !job.Cancelable {
+		status, message, details = JobStatusCanceled, "job canceled", ""
+		if artifact != nil {
+			_ = os.Remove(artifact.Path)
+			artifact = nil
+		}
+	}
+	job.cancel = nil
+	job.Cancelable = false
 	now := time.Now()
 	job.Status = status
 	job.Message = message
@@ -198,6 +231,7 @@ func cloneJob(job *Job) *Job {
 		return nil
 	}
 	cp := *job
+	cp.cancel = nil
 	cp.Metadata = cloneMetadata(job.Metadata)
 	if job.Artifact != nil {
 		artifact := *job.Artifact

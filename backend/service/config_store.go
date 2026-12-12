@@ -73,7 +73,6 @@ type ConfigStore struct {
 func defaultConfig() AppConfig {
 	return AppConfig{
 		Backup: BackupConfig{
-			Enabled:                  true,
 			IntervalHours:            1,
 			IncrementalIntervalHours: 1,
 			FullWeekday:              1,

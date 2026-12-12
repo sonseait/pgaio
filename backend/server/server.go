@@ -114,6 +114,7 @@ func (s *Server) routes() {
 
 	// Backups
 	s.mux.HandleFunc("GET /api/backups", s.backup.ListBackups)
+	s.mux.HandleFunc("GET /api/backups/{name}/size", s.protect(s.backup.BackupSize))
 	s.mux.HandleFunc("POST /api/backups/trigger", s.protect(s.backup.TriggerBackup))
 	s.mux.HandleFunc("POST /api/backups/restore", s.protect(s.backup.RestoreBackup))
 	s.mux.HandleFunc("POST /api/backups/verify", s.protect(s.backup.VerifyBackup))
@@ -194,6 +195,7 @@ func (s *Server) routes() {
 	// Jobs
 	s.mux.HandleFunc("GET /api/jobs", s.jobs.ListJobs)
 	s.mux.HandleFunc("GET /api/jobs/{id}", s.jobs.GetJob)
+	s.mux.HandleFunc("POST /api/jobs/{id}/cancel", s.protect(s.jobs.CancelJob))
 	s.mux.HandleFunc("GET /api/jobs/{id}/download", s.protect(s.jobs.DownloadArtifact))
 
 	// Alerts

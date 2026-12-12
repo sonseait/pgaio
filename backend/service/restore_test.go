@@ -97,7 +97,11 @@ func TestRestoreFetchFailureDoesNotStopOrDeleteLiveCluster(t *testing.T) {
 	}
 	script := `#!/bin/sh
 if [ "$1" = backup-list ]; then
-  echo '[{"backup_name":"base","time":"2026-11-06T12:00:00Z","finish_time":"2026-11-06T12:01:00Z"}]'
+  if [ "$*" != 'backup-list --json' ]; then
+    echo 'detailed list unavailable' >&2
+    exit 1
+  fi
+  echo '[{"backup_name":"base","time":"2026-11-06T12:00:00Z"}]'
 else
   echo 'storage unavailable' >&2
   exit 1
@@ -114,8 +118,8 @@ fi
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	jobs := NewJobStore()
 	w := NewWalG(dataDir, jobs, nil)
-	if _, err := w.RestoreBackup(context.Background(), model.RestoreRequest{BackupName: "missing"}); err == nil {
-		t.Fatal("accepted an unknown backup")
+	if _, err := w.RestoreBackup(context.Background(), model.RestoreRequest{BackupName: "missing"}); err == nil || !strings.Contains(err.Error(), "no completed backup") {
+		t.Fatalf("expected unknown backup error, got %v", err)
 	}
 	resp, err := w.RestoreBackup(context.Background(), model.RestoreRequest{BackupName: "base"})
 	if err != nil {

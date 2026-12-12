@@ -3,7 +3,9 @@ package handler
 import (
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"pgaio/model"
@@ -36,12 +38,31 @@ func NewBackupHandler(walg *service.WalG) *BackupHandler {
 
 // ListBackups returns the list of WAL-G backups.
 func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
-	backups, err := h.walg.ListBackups(r.Context())
+	backups, err := h.walg.ListBackups(r.Context(), r.URL.Query().Get("summary") != "1")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, model.APIResponse{Error: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, model.APIResponse{Success: true, Data: backups})
+}
+
+var backupSizeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$`)
+
+func (h *BackupHandler) BackupSize(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !backupSizeName.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, model.APIResponse{Error: "invalid backup name"})
+		return
+	}
+	size, err := h.walg.BackupSize(r.Context(), name)
+	if err != nil {
+		if r.Context().Err() == nil {
+			log.Printf("[walg] unable to read size for backup %q: %v", name, err)
+			writeJSON(w, http.StatusBadGateway, model.APIResponse{Error: "backup size unavailable"})
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, model.APIResponse{Success: true, Data: map[string]int64{"compressed_size": size}})
 }
 
 // TriggerBackup starts a manual WAL-G backup.

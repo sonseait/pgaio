@@ -3,6 +3,7 @@
 const Backup = {
   _jobId: null,
   _poller: null,
+  _catalogLoad: null,
 
   async render(container) {
     container.innerHTML = `
@@ -28,7 +29,7 @@ const Backup = {
             <div class="card" style="padding:0">
                 <div class="overflow-auto" style="height:calc(100vh - 192px); max-height: none;">
                     <table class="data-table" style="table-layout:fixed;width:100%">
-                        <thead><tr><th>name</th><th style="width:117px">size</th><th style="width:90px">modified</th><th style="width:60px">method</th><th>wal</th><th style="width:117px">actions</th></tr></thead>
+                        <thead><tr><th>name</th><th style="width:90px" title="Compressed size of this backup only">size</th><th style="width:90px">modified</th><th style="width:60px">method</th><th>wal</th><th style="width:117px">actions</th></tr></thead>
                         <tbody id="backup-list"><tr><td colspan="6" class="text-center dim py-16">loading...</td></tr></tbody>
                     </table>
                 </div>
@@ -47,6 +48,13 @@ const Backup = {
     document
       .getElementById("btn-pitr")
       .addEventListener("click", () => this.showPITRModal());
+    document.getElementById("backup-list").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      const name = button?.closest("tr")?.dataset.backupName;
+      if (!name) return;
+      if (button.dataset.action === "verify") this.verifyBackup(name);
+      if (button.dataset.action === "restore") this.restore(name);
+    });
     await Promise.all([this.loadSchedule(), this.loadBackups()]);
     this.renderJobStatus();
   },
@@ -132,8 +140,13 @@ const Backup = {
   // ===== Backup List =====
   async loadBackups() {
     const tbody = document.getElementById("backup-list");
+    if (!tbody) return;
+    this.stopLoadingCatalog();
+    this._catalogLoad = new AbortController();
+    const { signal } = this._catalogLoad;
     try {
-      const res = await api("/backups");
+      const res = await api("/backups?summary=1", { signal });
+      if (signal.aborted) return;
       const data = res.data || {};
       const list = data.backups || [];
       if (!list.length) {
@@ -142,28 +155,69 @@ const Backup = {
         return;
       }
       tbody.innerHTML = list
-        .slice()
-        .reverse()
+        .sort((a, b) => (Date.parse(b.modified_time) || 0) - (Date.parse(a.modified_time) || 0))
         .map((b) => {
           const isDelta = b.backup_name && b.backup_name.includes("_D_");
-          return `<tr>
+          return `<tr data-backup-name="${escHtml(b.backup_name)}">
                 <td>${escHtml(b.backup_name)}</td>
-                <td>${formatBytes(b.compressed_size || 0)}</td>
-                <td>${b.start_time ? timeAgo(b.start_time) : "-"}</td>
+                <td data-backup-size aria-label="Size not loaded">-</td>
+                <td>${b.modified_time ? timeAgo(b.modified_time) : "-"}</td>
                 <td><span class="badge ${isDelta ? "badge-yellow" : "badge-blue"}">${isDelta ? "delta" : "full"}</span></td>
                 <td class="mono-xs">${escHtml(b.wal_file_name) || "-"}</td>
                 <td>
                     <div style="display:flex;gap:4px">
-                        <button onclick="Backup.verifyBackup('${escHtml(b.backup_name)}')" class="btn btn-sm" title="verify backup fetch" style="font-size:9px">verify</button>
-                        <button onclick="Backup.restore('${escHtml(b.backup_name)}')" class="btn btn-sm btn-danger">restore</button>
+                        <button data-action="verify" class="btn btn-sm" title="verify backup fetch" style="font-size:9px">verify</button>
+                        <button data-action="restore" class="btn btn-sm btn-danger">restore</button>
                     </div>
                 </td>
             </tr>`;
         })
         .join("");
+      this.loadSizes(tbody, signal);
     } catch (e) {
+      if (signal.aborted) return;
       tbody.innerHTML = `<tr><td colspan="6" class="dim text-center py-16">error: ${escHtml(e.message)}</td></tr>`;
     }
+  },
+
+  stopLoadingCatalog() {
+    this._catalogLoad?.abort();
+    this._catalogLoad = null;
+  },
+
+  loadSizes(tbody, signal) {
+    // ponytail: read visible sizes on demand; batch requests only if per-row overhead matters.
+    const visible = new Set();
+    let active = 0;
+    const loadVisible = () => {
+      for (const cell of visible) {
+        if (signal.aborted || active >= 3) break;
+        visible.delete(cell);
+        observer.unobserve(cell);
+        const name = cell.closest("tr").dataset.backupName;
+        active++;
+        api(`/backups/${encodeURIComponent(name)}/size`, { signal, quiet: true })
+          .then(({ data }) => {
+            cell.textContent = formatBytes(data.compressed_size);
+            cell.removeAttribute("aria-label");
+          })
+          .catch(() => {
+            if (signal.aborted) return;
+            cell.title = "Backup size unavailable";
+            cell.setAttribute("aria-label", cell.title);
+          })
+          .finally(() => { active--; loadVisible(); });
+      }
+    };
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) visible.add(target);
+        else visible.delete(target);
+      }
+      loadVisible();
+    }, { root: tbody.closest(".overflow-auto") });
+    signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+    for (const cell of tbody.querySelectorAll("[data-backup-size]")) observer.observe(cell);
   },
 
   async triggerBackup(kind = "incremental") {
